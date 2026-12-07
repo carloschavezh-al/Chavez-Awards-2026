@@ -9,8 +9,8 @@ export interface ReactionOption {
 export const LIVE_REACTION_OPTIONS: ReactionOption[] = [
   { type: 'clap', emoji: '👏', label: 'Aplausos' },
   { type: 'heart', emoji: '❤️', label: 'Me encanta' },
-  { type: 'fire', emoji: '🔥', label: '¡Fuego!' },
-  { type: 'trophy', emoji: '🏆', label: 'Campeón' },
+  { type: 'angry', emoji: '😠', label: 'Molesto' },
+  { type: 'nervous', emoji: '😰', label: 'Nervioso' },
   { type: 'party', emoji: '🎉', label: '¡Fiesta!' },
 ];
 

@@ -34,7 +34,7 @@ export interface PublicCategoryState {
   nominees: NomineeWithVotes[];
 }
 
-export type ReactionType = 'clap' | 'heart' | 'fire' | 'trophy' | 'party';
+export type ReactionType = 'clap' | 'heart' | 'angry' | 'nervous' | 'party';
 
 export interface LiveReaction {
   id: string;

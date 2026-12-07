@@ -119,7 +119,7 @@ service cloud.firestore {
     function isValidReaction(data) {
       return data.keys().hasAll(['reactionType', 'voterId', 'voterName', 'createdAt']) &&
         data.keys().hasOnly(['reactionType', 'voterId', 'voterName', 'createdAt']) &&
-        data.reactionType in ['clap', 'heart', 'fire', 'trophy', 'party'] &&
+        data.reactionType in ['clap', 'heart', 'angry', 'nervous', 'party'] &&
         isValidId(data.voterId) &&
         data.voterId.size() >= 4 &&
         data.voterName is string && data.voterName.size() >= 2 && data.voterName.size() <= 50 &&

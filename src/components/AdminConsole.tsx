@@ -429,6 +429,7 @@ export default function AdminConsole() {
   };
 
   const openNewCategoryEditor = () => {
+    setActionError(null);
     setEditingCategoryId('new');
     setCatTitleDraft('');
     setCatDescDraft('');
@@ -439,19 +440,31 @@ export default function AdminConsole() {
   };
 
   const openEditCategoryEditor = (cat: AdminCategoryState) => {
+    setActionError(null);
     setEditingCategoryId(cat.id);
-    setCatTitleDraft(cat.title);
-    setCatDescDraft(cat.description);
+    setCatTitleDraft(cat.title || '');
+    setCatDescDraft(cat.description || '');
     setNomineesDraft(
-      cat.nominees.map((n) => ({
+      (cat.nominees || []).map((n) => ({
         id: n.id,
-        name: n.name,
-        subtitle: n.subtitle,
+        name: n.name || '',
+        subtitle: n.subtitle || '',
         accentColor: n.accentColor || ACCENT_SWATCHES[0],
         photoUrl: n.photoUrl || '',
       }))
     );
   };
+
+  useEffect(() => {
+    if (editingCategoryId === null) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && !savingCategory) {
+        setEditingCategoryId(null);
+      }
+    };
+    document.addEventListener('keydown', onKeyDown);
+    return () => document.removeEventListener('keydown', onKeyDown);
+  }, [editingCategoryId, savingCategory]);
 
   const handleNomineePhotoUpload = async (index: number, file: File | null) => {
     if (!file) return;
@@ -1473,229 +1486,6 @@ export default function AdminConsole() {
                 </button>
               </div>
 
-              {/* Category Editor Panel */}
-              {editingCategoryId !== null && (
-                <form
-                  onSubmit={saveCategoryEditor}
-                  className="bg-white border border-amber-300 rounded-xl p-6 space-y-5"
-                >
-                  <div className="flex items-center justify-between gap-4">
-                    <h3 className="font-display text-lg font-semibold text-slate-900">
-                      {editingCategoryId === 'new' ? 'Crear nueva categoría' : 'Editar categoría'}
-                    </h3>
-                    <button
-                      type="button"
-                      onClick={() => setEditingCategoryId(null)}
-                      className="text-xs font-medium text-slate-500 hover:text-slate-800"
-                    >
-                      Cancelar
-                    </button>
-                  </div>
-
-                  <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                    <div className="space-y-1.5">
-                      <label htmlFor="cat-title" className="block text-xs font-medium text-slate-700">
-                        Nombre de la categoría
-                      </label>
-                      <input
-                        id="cat-title"
-                        type="text"
-                        value={catTitleDraft}
-                        onChange={(e) => setCatTitleDraft(e.target.value)}
-                        placeholder="Ej. Mejor Fotógrafo Familiar"
-                        maxLength={80}
-                        className="w-full min-h-[42px] px-3.5 py-2 rounded-lg border border-slate-300 text-sm text-slate-900"
-                      />
-                    </div>
-                    <div className="space-y-1.5">
-                      <label htmlFor="cat-desc" className="block text-xs font-medium text-slate-700">
-                        Descripción breve (opcional)
-                      </label>
-                      <input
-                        id="cat-desc"
-                        type="text"
-                        value={catDescDraft}
-                        onChange={(e) => setCatDescDraft(e.target.value)}
-                        placeholder="Ej. Quien captura los mejores recuerdos..."
-                        maxLength={220}
-                        className="w-full min-h-[42px] px-3.5 py-2 rounded-lg border border-slate-300 text-sm text-slate-900"
-                      />
-                    </div>
-                  </div>
-
-                  <div className="space-y-3 pt-2 border-t border-slate-100">
-                    <div className="flex items-center justify-between">
-                      <span className="text-xs font-semibold text-slate-700">
-                        Nominados (mínimo 2)
-                      </span>
-                      <button
-                        type="button"
-                        onClick={() =>
-                          setNomineesDraft((prev) => [
-                            ...prev,
-                            {
-                              name: '',
-                              subtitle: '',
-                              accentColor: ACCENT_SWATCHES[prev.length % ACCENT_SWATCHES.length],
-                            },
-                          ])
-                        }
-                        className="text-xs font-semibold text-amber-800 hover:underline inline-flex items-center gap-1"
-                      >
-                        <Plus className="w-3.5 h-3.5" aria-hidden="true" />
-                        Agregar nominado
-                      </button>
-                    </div>
-
-                    <div className="space-y-3">
-                      {nomineesDraft.map((nom, i) => (
-                        <div
-                          key={nom.id ?? `draft-${i}`}
-                          className="rounded-xl border border-slate-200 bg-slate-50/50 p-3 space-y-2.5"
-                        >
-                          <div className="grid grid-cols-1 sm:grid-cols-12 gap-2.5 items-center">
-                            <div className="sm:col-span-4">
-                              <input
-                                type="text"
-                                value={nom.name}
-                                onChange={(e) =>
-                                  setNomineesDraft((prev) =>
-                                    prev.map((item, idx) =>
-                                      idx === i ? { ...item, name: e.target.value } : item
-                                    )
-                                  )
-                                }
-                                placeholder={`Nominado ${i + 1}`}
-                                maxLength={60}
-                                className="w-full min-h-[40px] px-3 py-2 rounded-lg border border-slate-300 bg-white text-sm"
-                              />
-                            </div>
-                            <div className="sm:col-span-5">
-                              <input
-                                type="text"
-                                value={nom.subtitle}
-                                onChange={(e) =>
-                                  setNomineesDraft((prev) =>
-                                    prev.map((item, idx) =>
-                                      idx === i ? { ...item, subtitle: e.target.value } : item
-                                    )
-                                  )
-                                }
-                                placeholder="Motivo o parentesco (opcional)"
-                                maxLength={120}
-                                className="w-full min-h-[40px] px-3 py-2 rounded-lg border border-slate-300 bg-white text-sm"
-                              />
-                            </div>
-                            <div className="sm:col-span-2 flex items-center gap-1.5">
-                              {ACCENT_SWATCHES.map((swatch) => (
-                                <button
-                                  key={swatch}
-                                  type="button"
-                                  aria-label={`Color ${swatch}`}
-                                  onClick={() =>
-                                    setNomineesDraft((prev) =>
-                                      prev.map((item, idx) =>
-                                        idx === i ? { ...item, accentColor: swatch } : item
-                                      )
-                                    )
-                                  }
-                                  className={`w-5 h-5 rounded-full transition-transform ${
-                                    nom.accentColor === swatch
-                                      ? 'ring-2 ring-offset-1 ring-slate-900 scale-110'
-                                      : 'opacity-70 hover:opacity-100'
-                                  }`}
-                                  style={{ backgroundColor: swatch }}
-                                />
-                              ))}
-                            </div>
-                            <div className="sm:col-span-1 flex justify-end">
-                              <button
-                                type="button"
-                                disabled={nomineesDraft.length <= 2}
-                                onClick={() =>
-                                  setNomineesDraft((prev) => prev.filter((_, idx) => idx !== i))
-                                }
-                                aria-label="Eliminar nominado"
-                                className="p-2 text-slate-400 hover:text-rose-700 disabled:opacity-30"
-                              >
-                                <Trash2 className="w-4 h-4" />
-                              </button>
-                            </div>
-                          </div>
-
-                          {/* Nominee Photo Upload & Preview */}
-                          <div className="flex flex-wrap items-center gap-3 pt-1">
-                            <NomineeAvatar
-                              name={nom.name || `N${i + 1}`}
-                              photoUrl={nom.photoUrl}
-                              accentColor={nom.accentColor}
-                              fallbackLabel={String(i + 1)}
-                              className="w-10 h-10 rounded-lg border border-slate-200"
-                              textClassName="text-xs font-semibold"
-                            />
-
-                            <label className="min-h-[34px] px-3 py-1.5 rounded-lg border border-slate-300 bg-white text-xs font-medium text-slate-700 hover:bg-slate-50 inline-flex items-center gap-1.5 cursor-pointer">
-                              <ImagePlus className="w-3.5 h-3.5 text-amber-700" aria-hidden="true" />
-                              <span>
-                                {uploadingPhotoIdx === i
-                                  ? 'Procesando foto...'
-                                  : nom.photoUrl
-                                  ? 'Cambiar foto'
-                                  : 'Subir foto'}
-                              </span>
-                              <input
-                                type="file"
-                                accept="image/*"
-                                className="sr-only"
-                                onChange={(e) => {
-                                  const file = e.target.files?.[0] ?? null;
-                                  e.target.value = '';
-                                  void handleNomineePhotoUpload(i, file);
-                                }}
-                              />
-                            </label>
-
-                            {nom.photoUrl && (
-                              <button
-                                type="button"
-                                onClick={() =>
-                                  setNomineesDraft((prev) =>
-                                    prev.map((item, idx) =>
-                                      idx === i ? { ...item, photoUrl: '' } : item
-                                    )
-                                  )
-                                }
-                                className="min-h-[34px] px-2.5 py-1.5 rounded-lg text-xs font-medium text-rose-700 hover:bg-rose-50 inline-flex items-center gap-1"
-                              >
-                                <X className="w-3.5 h-3.5" aria-hidden="true" />
-                                <span>Quitar</span>
-                              </button>
-                            )}
-                          </div>
-                        </div>
-                      ))}
-                    </div>
-                  </div>
-
-                  <div className="flex justify-end gap-2 pt-2">
-                    <button
-                      type="button"
-                      onClick={() => setEditingCategoryId(null)}
-                      className="min-h-[40px] px-4 py-2 rounded-lg border border-slate-300 text-xs font-semibold text-slate-700 hover:bg-slate-50"
-                    >
-                      Cancelar
-                    </button>
-                    <button
-                      type="submit"
-                      disabled={savingCategory}
-                      className="min-h-[40px] px-5 py-2 rounded-lg bg-slate-900 text-white text-xs font-semibold hover:bg-slate-800 disabled:opacity-50"
-                    >
-                      {savingCategory ? 'Guardando...' : 'Guardar categoría'}
-                    </button>
-                  </div>
-                </form>
-              )}
-
               {/* Categories Grid */}
               <div className="space-y-4">
                 {adminState.categories.map((cat, idx) => (
@@ -1919,6 +1709,259 @@ export default function AdminConsole() {
           </div>
         )}
       </main>
+
+      {/* Category Editor Modal */}
+      {editingCategoryId !== null && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="category-editor-title"
+          onClick={(e) => {
+            if (e.target === e.currentTarget && !savingCategory) {
+              setEditingCategoryId(null);
+            }
+          }}
+          className="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-xs flex items-center justify-center p-4"
+        >
+          <form
+            onSubmit={saveCategoryEditor}
+            className="bg-white border border-slate-200 rounded-2xl max-w-3xl w-full max-h-[90vh] flex flex-col overflow-hidden shadow-xl"
+          >
+            <div className="px-6 py-4 border-b border-slate-200 flex items-center justify-between gap-4 shrink-0">
+              <h2
+                id="category-editor-title"
+                className="font-display text-xl font-semibold text-slate-900"
+              >
+                {editingCategoryId === 'new' ? 'Crear nueva categoría' : 'Editar categoría'}
+              </h2>
+              <button
+                type="button"
+                disabled={savingCategory}
+                onClick={() => setEditingCategoryId(null)}
+                aria-label="Cerrar editor de categoría"
+                className="p-2 rounded-lg text-slate-500 hover:text-slate-900 hover:bg-slate-100 disabled:opacity-40 transition-colors"
+              >
+                <X className="w-4 h-4" aria-hidden="true" />
+              </button>
+            </div>
+
+            <div className="p-6 overflow-y-auto space-y-5 flex-1">
+              {actionError && (
+                <div
+                  role="alert"
+                  className="rounded-xl bg-rose-50 border border-rose-200 px-4 py-3 text-sm text-rose-800 font-medium"
+                >
+                  {actionError}
+                </div>
+              )}
+
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                <div className="space-y-1.5">
+                  <label htmlFor="cat-title" className="block text-xs font-medium text-slate-700">
+                    Nombre de la categoría
+                  </label>
+                  <input
+                    id="cat-title"
+                    type="text"
+                    value={catTitleDraft}
+                    onChange={(e) => setCatTitleDraft(e.target.value)}
+                    placeholder="Ej. Mejor Fotógrafo Familiar"
+                    maxLength={80}
+                    className="w-full min-h-[42px] px-3.5 py-2 rounded-lg border border-slate-300 text-sm text-slate-900"
+                  />
+                </div>
+                <div className="space-y-1.5">
+                  <label htmlFor="cat-desc" className="block text-xs font-medium text-slate-700">
+                    Descripción breve (opcional)
+                  </label>
+                  <input
+                    id="cat-desc"
+                    type="text"
+                    value={catDescDraft}
+                    onChange={(e) => setCatDescDraft(e.target.value)}
+                    placeholder="Ej. Quien captura los mejores recuerdos..."
+                    maxLength={220}
+                    className="w-full min-h-[42px] px-3.5 py-2 rounded-lg border border-slate-300 text-sm text-slate-900"
+                  />
+                </div>
+              </div>
+
+              <div className="space-y-3 pt-2 border-t border-slate-100">
+                <div className="flex items-center justify-between">
+                  <span className="text-xs font-semibold text-slate-700">
+                    Nominados (mínimo 2)
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setNomineesDraft((prev) => [
+                        ...prev,
+                        {
+                          name: '',
+                          subtitle: '',
+                          accentColor: ACCENT_SWATCHES[prev.length % ACCENT_SWATCHES.length],
+                          photoUrl: '',
+                        },
+                      ])
+                    }
+                    className="text-xs font-semibold text-amber-800 hover:underline inline-flex items-center gap-1"
+                  >
+                    <Plus className="w-3.5 h-3.5" aria-hidden="true" />
+                    Agregar nominado
+                  </button>
+                </div>
+
+                <div className="space-y-3">
+                  {nomineesDraft.map((nom, i) => (
+                    <div
+                      key={nom.id ?? `draft-${i}`}
+                      className="rounded-xl border border-slate-200 bg-slate-50/50 p-3 space-y-2.5"
+                    >
+                      <div className="grid grid-cols-1 sm:grid-cols-12 gap-2.5 items-center">
+                        <div className="sm:col-span-4">
+                          <input
+                            type="text"
+                            value={nom.name}
+                            onChange={(e) =>
+                              setNomineesDraft((prev) =>
+                                prev.map((item, idx) =>
+                                  idx === i ? { ...item, name: e.target.value } : item
+                                )
+                              )
+                            }
+                            placeholder={`Nominado ${i + 1}`}
+                            maxLength={60}
+                            className="w-full min-h-[40px] px-3 py-2 rounded-lg border border-slate-300 bg-white text-sm"
+                          />
+                        </div>
+                        <div className="sm:col-span-5">
+                          <input
+                            type="text"
+                            value={nom.subtitle}
+                            onChange={(e) =>
+                              setNomineesDraft((prev) =>
+                                prev.map((item, idx) =>
+                                  idx === i ? { ...item, subtitle: e.target.value } : item
+                                )
+                              )
+                            }
+                            placeholder="Motivo o parentesco (opcional)"
+                            maxLength={120}
+                            className="w-full min-h-[40px] px-3 py-2 rounded-lg border border-slate-300 bg-white text-sm"
+                          />
+                        </div>
+                        <div className="sm:col-span-2 flex items-center gap-1.5">
+                          {ACCENT_SWATCHES.map((swatch) => (
+                            <button
+                              key={swatch}
+                              type="button"
+                              aria-label={`Color ${swatch}`}
+                              onClick={() =>
+                                setNomineesDraft((prev) =>
+                                  prev.map((item, idx) =>
+                                    idx === i ? { ...item, accentColor: swatch } : item
+                                  )
+                                )
+                              }
+                              className={`w-5 h-5 rounded-full transition-transform ${
+                                nom.accentColor === swatch
+                                  ? 'ring-2 ring-offset-1 ring-slate-900 scale-110'
+                                  : 'opacity-70 hover:opacity-100'
+                              }`}
+                              style={{ backgroundColor: swatch }}
+                            />
+                          ))}
+                        </div>
+                        <div className="sm:col-span-1 flex justify-end">
+                          <button
+                            type="button"
+                            disabled={nomineesDraft.length <= 2}
+                            onClick={() =>
+                              setNomineesDraft((prev) => prev.filter((_, idx) => idx !== i))
+                            }
+                            aria-label="Eliminar nominado"
+                            className="p-2 text-slate-400 hover:text-rose-700 disabled:opacity-30"
+                          >
+                            <Trash2 className="w-4 h-4" />
+                          </button>
+                        </div>
+                      </div>
+
+                      {/* Nominee Photo Upload & Preview */}
+                      <div className="flex flex-wrap items-center gap-3 pt-1">
+                        <NomineeAvatar
+                          name={nom.name || `N${i + 1}`}
+                          photoUrl={nom.photoUrl}
+                          accentColor={nom.accentColor}
+                          fallbackLabel={String(i + 1)}
+                          className="w-10 h-10 rounded-lg border border-slate-200"
+                          textClassName="text-xs font-semibold"
+                        />
+
+                        <label className="min-h-[34px] px-3 py-1.5 rounded-lg border border-slate-300 bg-white text-xs font-medium text-slate-700 hover:bg-slate-50 inline-flex items-center gap-1.5 cursor-pointer">
+                          <ImagePlus className="w-3.5 h-3.5 text-amber-700" aria-hidden="true" />
+                          <span>
+                            {uploadingPhotoIdx === i
+                              ? 'Procesando foto...'
+                              : nom.photoUrl
+                              ? 'Cambiar foto'
+                              : 'Subir foto'}
+                          </span>
+                          <input
+                            type="file"
+                            accept="image/*"
+                            className="sr-only"
+                            onChange={(e) => {
+                              const file = e.target.files?.[0] ?? null;
+                              e.target.value = '';
+                              void handleNomineePhotoUpload(i, file);
+                            }}
+                          />
+                        </label>
+
+                        {nom.photoUrl && (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setNomineesDraft((prev) =>
+                                prev.map((item, idx) =>
+                                  idx === i ? { ...item, photoUrl: '' } : item
+                                )
+                              )
+                            }
+                            className="min-h-[34px] px-2.5 py-1.5 rounded-lg text-xs font-medium text-rose-700 hover:bg-rose-50 inline-flex items-center gap-1"
+                          >
+                            <X className="w-3.5 h-3.5" aria-hidden="true" />
+                            <span>Quitar</span>
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            </div>
+
+            <div className="px-6 py-4 border-t border-slate-200 bg-slate-50 flex justify-end gap-2 shrink-0">
+              <button
+                type="button"
+                disabled={savingCategory}
+                onClick={() => setEditingCategoryId(null)}
+                className="min-h-[40px] px-4 py-2 rounded-lg border border-slate-300 bg-white text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-40"
+              >
+                Cancelar
+              </button>
+              <button
+                type="submit"
+                disabled={savingCategory}
+                className="min-h-[40px] px-5 py-2 rounded-lg bg-slate-900 text-white text-xs font-semibold hover:bg-slate-800 disabled:opacity-50"
+              >
+                {savingCategory ? 'Guardando...' : 'Guardar categoría'}
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
 
       {/* Inline Confirmation Dialog */}
       {confirmAction && (

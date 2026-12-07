@@ -411,16 +411,19 @@ export async function updateCategoryInFirestore(
     payload.nominees = patch.nominees
       .filter((n) => n.name.trim().length > 0)
       .slice(0, 20)
-      .map((n, idx) => ({
-        id: n.id ? sanitizeId(n.id) : generateSafeId('nom'),
-        name: n.name.trim().slice(0, 60),
-        subtitle: (n.subtitle || '').trim().slice(0, 120),
-        accentColor:
-          n.accentColor && /^#[0-9A-Fa-f]{6}$/.test(n.accentColor)
-            ? n.accentColor
-            : ACCENT_PALETTE[idx % ACCENT_PALETTE.length],
-        photoUrl: sanitizePhotoUrl(n.photoUrl),
-      }));
+      .map((n, idx) => {
+        const cleanNomId = n.id ? sanitizeId(n.id) : '';
+        return {
+          id: cleanNomId || generateSafeId('nom'),
+          name: n.name.trim().slice(0, 60),
+          subtitle: (n.subtitle || '').trim().slice(0, 120),
+          accentColor:
+            n.accentColor && /^#[0-9A-Fa-f]{6}$/.test(n.accentColor)
+              ? n.accentColor
+              : ACCENT_PALETTE[idx % ACCENT_PALETTE.length],
+          photoUrl: sanitizePhotoUrl(n.photoUrl),
+        };
+      });
   }
 
   try {

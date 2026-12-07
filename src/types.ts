@@ -34,6 +34,24 @@ export interface PublicCategoryState {
   nominees: NomineeWithVotes[];
 }
 
+export type ReactionType = 'clap' | 'heart' | 'fire' | 'trophy' | 'party';
+
+export interface LiveReaction {
+  id: string;
+  reactionType: ReactionType;
+  voterId: string;
+  voterName: string;
+  createdAt: number;
+}
+
+export interface LiveComment {
+  id: string;
+  voterId: string;
+  voterName: string;
+  text: string;
+  createdAt: number;
+}
+
 export interface PublicCeremonyState {
   ceremonyTitle: string;
   ceremonySubtitle: string;
@@ -41,6 +59,8 @@ export interface PublicCeremonyState {
   activeCategoryId: string | null;
   revealedNomineeIndex: number;
   showLiveTalliesOnScreen: boolean;
+  reactionsEnabled: boolean;
+  commentsEnabled: boolean;
   connectedVotersCount: number;
   registeredVotersCount: number;
   totalVotesCast: number;
@@ -78,6 +98,8 @@ export interface AdminCeremonyState {
   activeCategoryId: string | null;
   revealedNomineeIndex: number;
   showLiveTalliesOnScreen: boolean;
+  reactionsEnabled: boolean;
+  commentsEnabled: boolean;
   connectedVotersCount: number;
   connectedScreensCount: number;
   registeredVotersCount: number;

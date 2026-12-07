@@ -4,7 +4,9 @@ import {
   doc,
   getDoc,
   getDocs,
+  limit,
   onSnapshot,
+  orderBy,
   query,
   serverTimestamp,
   setDoc,
@@ -17,9 +19,12 @@ import { db, handleFirestoreError, OperationType } from './firebase';
 import type {
   AdminCategoryState,
   AdminCeremonyState,
+  LiveComment,
+  LiveReaction,
   Nominee,
   PublicCategoryState,
   PublicCeremonyState,
+  ReactionType,
   StageMode,
   VoteTimelinePoint,
   VoterSummary,
@@ -56,7 +61,23 @@ export interface FirestoreCeremonyDoc {
   stageMode: StageMode;
   activeCategoryId: string | null;
   revealedNomineeIndex?: number;
+  reactionsEnabled?: boolean;
+  commentsEnabled?: boolean;
   updatedAt?: Timestamp;
+}
+
+export interface FirestoreCommentDoc {
+  voterId: string;
+  voterName: string;
+  text: string;
+  createdAt?: Timestamp;
+}
+
+export interface FirestoreReactionDoc {
+  reactionType: ReactionType;
+  voterId: string;
+  voterName: string;
+  createdAt?: Timestamp;
 }
 
 export interface FirestoreCategoryDoc {
@@ -196,6 +217,8 @@ export async function ensureInitialCeremonySeeded(): Promise<void> {
       stageMode: 'lobby',
       activeCategoryId: seedCats[0].id,
       revealedNomineeIndex: -1,
+      reactionsEnabled: true,
+      commentsEnabled: true,
       updatedAt: serverTimestamp(),
     });
     for (const cat of seedCats) {
@@ -220,7 +243,13 @@ export async function updateCeremonyInFirestore(
   patch: Partial<
     Pick<
       FirestoreCeremonyDoc,
-      'ceremonyTitle' | 'ceremonySubtitle' | 'stageMode' | 'activeCategoryId' | 'revealedNomineeIndex'
+      | 'ceremonyTitle'
+      | 'ceremonySubtitle'
+      | 'stageMode'
+      | 'activeCategoryId'
+      | 'revealedNomineeIndex'
+      | 'reactionsEnabled'
+      | 'commentsEnabled'
     >
   > & { openVotingOnActiveCategory?: boolean },
   currentState: AdminCeremonyState
@@ -239,6 +268,14 @@ export async function updateCeremonyInFirestore(
     -1,
     Math.min(20, Math.floor(typeof rawNomineeIndex === 'number' ? rawNomineeIndex : -1))
   );
+  const nextReactionsEnabled =
+    typeof patch.reactionsEnabled === 'boolean'
+      ? patch.reactionsEnabled
+      : currentState.reactionsEnabled;
+  const nextCommentsEnabled =
+    typeof patch.commentsEnabled === 'boolean'
+      ? patch.commentsEnabled
+      : currentState.commentsEnabled;
 
   try {
     const batch = writeBatch(db);
@@ -250,6 +287,8 @@ export async function updateCeremonyInFirestore(
         stageMode: nextStageMode,
         activeCategoryId: nextActiveId,
         revealedNomineeIndex: nextRevealedNomineeIndex,
+        reactionsEnabled: nextReactionsEnabled,
+        commentsEnabled: nextCommentsEnabled,
         updatedAt: serverTimestamp(),
       },
       { merge: true }
@@ -550,6 +589,157 @@ export async function castVoteInFirestore(input: {
   }
 }
 
+// Live Reactions & Comments
+export async function sendLiveReactionInFirestore(input: {
+  reactionType: ReactionType;
+  voterId: string;
+  voterName: string;
+}): Promise<void> {
+  const reactionId = generateSafeId('react');
+  const voterId = sanitizeId(input.voterId);
+  const voterName = input.voterName.trim().slice(0, 50);
+  if (voterId.length < 4 || voterName.length < 2) {
+    throw new Error('Registra tu nombre antes de enviar reacciones.');
+  }
+  try {
+    await setDoc(doc(db, 'reactions', reactionId), {
+      reactionType: input.reactionType,
+      voterId,
+      voterName,
+      createdAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, `reactions/${reactionId}`);
+  }
+}
+
+export async function sendLiveCommentInFirestore(input: {
+  voterId: string;
+  voterName: string;
+  text: string;
+}): Promise<void> {
+  const commentId = generateSafeId('cmt');
+  const voterId = sanitizeId(input.voterId);
+  const voterName = input.voterName.trim().slice(0, 50);
+  const cleanText = input.text.trim().slice(0, 120);
+  if (voterId.length < 4 || voterName.length < 2) {
+    throw new Error('Registra tu nombre antes de comentar.');
+  }
+  if (!cleanText) {
+    throw new Error('Escribe un mensaje antes de enviarlo.');
+  }
+  try {
+    await setDoc(doc(db, 'comments', commentId), {
+      voterId,
+      voterName,
+      text: cleanText,
+      createdAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, `comments/${commentId}`);
+  }
+}
+
+export async function deleteCommentInFirestore(commentId: string): Promise<void> {
+  const cleanId = sanitizeId(commentId);
+  try {
+    await deleteDoc(doc(db, 'comments', cleanId));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, `comments/${cleanId}`);
+  }
+}
+
+export async function clearCommentsInFirestore(): Promise<void> {
+  try {
+    const snap = await getDocs(collection(db, 'comments'));
+    if (snap.empty) return;
+    const docs = snap.docs;
+    for (let i = 0; i < docs.length; i += 400) {
+      const batch = writeBatch(db);
+      docs.slice(i, i + 400).forEach((d) => batch.delete(d.ref));
+      await batch.commit();
+    }
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, 'comments');
+  }
+}
+
+const LIVE_FEED_FLOOR_TIMESTAMP = Timestamp.fromDate(new Date('2025-01-01T00:00:00Z'));
+
+export function subscribeLiveCommentsFirestore(
+  maxItems: number,
+  onData: (comments: LiveComment[]) => void,
+  onError?: (err: unknown) => void
+): () => void {
+  const q = query(
+    collection(db, 'comments'),
+    where('createdAt', '>=', LIVE_FEED_FLOOR_TIMESTAMP),
+    orderBy('createdAt', 'desc'),
+    limit(Math.max(1, Math.min(50, maxItems)))
+  );
+
+  return onSnapshot(
+    q,
+    (snap) => {
+      const items: LiveComment[] = snap.docs.map((d) => {
+        const data = d.data() as FirestoreCommentDoc;
+        return {
+          id: d.id,
+          voterId: data.voterId,
+          voterName: data.voterName,
+          text: data.text,
+          createdAt: data.createdAt instanceof Timestamp ? data.createdAt.toMillis() : Date.now(),
+        };
+      });
+      onData(items);
+    },
+    (err) => {
+      if (onError) onError(err);
+      handleFirestoreError(err, OperationType.LIST, 'comments');
+    }
+  );
+}
+
+export function subscribeLiveReactionsFirestore(
+  sinceTimestamp: Timestamp,
+  maxItems: number,
+  onData: (reactions: LiveReaction[]) => void,
+  onError?: (err: unknown) => void
+): () => void {
+  const effectiveSince =
+    sinceTimestamp.toMillis() >= LIVE_FEED_FLOOR_TIMESTAMP.toMillis()
+      ? sinceTimestamp
+      : LIVE_FEED_FLOOR_TIMESTAMP;
+
+  const q = query(
+    collection(db, 'reactions'),
+    where('createdAt', '>=', effectiveSince),
+    orderBy('createdAt', 'desc'),
+    limit(Math.max(1, Math.min(30, maxItems)))
+  );
+
+  return onSnapshot(
+    q,
+    (snap) => {
+      const items: LiveReaction[] = snap.docs.map((d) => {
+        const data = d.data() as FirestoreReactionDoc;
+        return {
+          id: d.id,
+          reactionType: data.reactionType,
+          voterId: data.voterId,
+          voterName: data.voterName,
+          createdAt: data.createdAt instanceof Timestamp ? data.createdAt.toMillis() : Date.now(),
+        };
+      });
+      onData(items);
+    },
+    (err) => {
+      if (onError) onError(err);
+      handleFirestoreError(err, OperationType.LIST, 'reactions');
+    }
+  );
+}
+
 // Subscriptions
 export function subscribeAdminFirestore(
   onData: (state: AdminCeremonyState) => void,
@@ -642,6 +832,8 @@ export function subscribeAdminFirestore(
           ? ceremonyDoc.revealedNomineeIndex
           : -1,
       showLiveTalliesOnScreen: false,
+      reactionsEnabled: ceremonyDoc.reactionsEnabled !== false,
+      commentsEnabled: ceremonyDoc.commentsEnabled !== false,
       connectedVotersCount: voters.length,
       connectedScreensCount: 1,
       registeredVotersCount: voters.length,
@@ -738,6 +930,8 @@ export function subscribePublicAudienceFirestore(
         activeCategoryId: null,
         revealedNomineeIndex: -1,
         showLiveTalliesOnScreen: false,
+        reactionsEnabled: true,
+        commentsEnabled: true,
         connectedVotersCount: 0,
         registeredVotersCount: 0,
         totalVotesCast: 0,
@@ -805,6 +999,8 @@ export function subscribePublicAudienceFirestore(
           ? ceremonyDoc.revealedNomineeIndex
           : -1,
       showLiveTalliesOnScreen: false,
+      reactionsEnabled: ceremonyDoc.reactionsEnabled !== false,
+      commentsEnabled: ceremonyDoc.commentsEnabled !== false,
       connectedVotersCount: 0,
       registeredVotersCount: 0,
       totalVotesCast: 0,

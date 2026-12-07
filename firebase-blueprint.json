@@ -30,6 +30,14 @@
           "type": "integer",
           "description": "-1 for category intro only (before first nominee), or zero-based index (0 to 19) of the nominee currently spotlighted during step-by-step presentation"
         },
+        "reactionsEnabled": {
+          "type": "boolean",
+          "description": "Whether voters can send live floating reactions to the public screen"
+        },
+        "commentsEnabled": {
+          "type": "boolean",
+          "description": "Whether voters can send live comments/cheers to the public screen"
+        },
         "updatedAt": {
           "type": "string",
           "format": "date-time",
@@ -184,6 +192,61 @@
         }
       },
       "required": ["email", "addedAt"]
+    },
+    "LiveComment": {
+      "title": "LiveComment",
+      "description": "Live cheer or comment sent by a registered voter to display on the public screen",
+      "type": "object",
+      "properties": {
+        "voterId": {
+          "type": "string",
+          "minLength": 4,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "voterName": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 50
+        },
+        "text": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["voterId", "voterName", "text", "createdAt"]
+    },
+    "LiveReaction": {
+      "title": "LiveReaction",
+      "description": "Live emoji reaction sent by a registered voter to float on the public screen",
+      "type": "object",
+      "properties": {
+        "reactionType": {
+          "type": "string",
+          "enum": ["clap", "heart", "fire", "trophy", "party"]
+        },
+        "voterId": {
+          "type": "string",
+          "minLength": 4,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "voterName": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 50
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["reactionType", "voterId", "voterName", "createdAt"]
     }
   },
   "firestore": {
@@ -206,6 +269,14 @@
     "/votes/{voteId}": {
       "schema": { "$ref": "#/entities/Vote" },
       "description": "Single vote per category per voter enforced via composite ID categoryId__voterId"
+    },
+    "/comments/{commentId}": {
+      "schema": { "$ref": "#/entities/LiveComment" },
+      "description": "Live comments and cheers displayed on the public screen"
+    },
+    "/reactions/{reactionId}": {
+      "schema": { "$ref": "#/entities/LiveReaction" },
+      "description": "Live floating reactions displayed on the public screen"
     },
     "/admins/{adminUid}": {
       "schema": { "$ref": "#/entities/AdminRecord" },

@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import confetti from 'canvas-confetti';
-import { Award, Check, CheckCircle2, ChevronDown, Lock, LogOut, Trophy, UserCheck } from 'lucide-react';
+import { Award, Check, CheckCircle2, ChevronDown, Lock, LogOut, MessageSquare, Send, Sparkles, Trophy, UserCheck } from 'lucide-react';
 import { AnimatePresence, motion } from 'motion/react';
 import {
   castVoteInFirestore,
@@ -8,8 +8,11 @@ import {
   fetchVoterVoteForCategory,
   generateSafeId,
   registerVoterInFirestore,
+  sendLiveCommentInFirestore,
+  sendLiveReactionInFirestore,
 } from '../lib/firestoreCeremony';
-import type { PublicCategoryState, PublicCeremonyState, VoterVoteMap } from '../types';
+import { LIVE_REACTION_OPTIONS } from '../lib/liveReactions';
+import type { PublicCategoryState, PublicCeremonyState, ReactionType, VoterVoteMap } from '../types';
 import NomineeAvatar from './NomineeAvatar';
 
 interface VoterViewProps {
@@ -64,9 +67,18 @@ export default function VoterView({
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [justVotedMessage, setJustVotedMessage] = useState<string | null>(null);
   const [accountMenuOpen, setAccountMenuOpen] = useState<boolean>(false);
+  const [commentInput, setCommentInput] = useState<string>('');
+  const [sendingReaction, setSendingReaction] = useState<boolean>(false);
+  const [sendingComment, setSendingComment] = useState<boolean>(false);
+  const [reactionCooldownUntil, setReactionCooldownUntil] = useState<number>(0);
+  const [commentCooldownUntil, setCommentCooldownUntil] = useState<number>(0);
+  const [cooldownNow, setCooldownNow] = useState<number>(() => Date.now());
+  const [liveFeedback, setLiveFeedback] = useState<string | null>(null);
+  const [liveError, setLiveError] = useState<string | null>(null);
   const prevWinnerKeyRef = useRef<string | null>(null);
   const skipNextProfileLookupRef = useRef<boolean>(false);
   const accountMenuRef = useRef<HTMLDivElement | null>(null);
+  const liveFeedbackTimerRef = useRef<number | null>(null);
 
   // Restore existing voter registration from Firestore
   useEffect(() => {
@@ -122,6 +134,29 @@ export default function VoterView({
       document.removeEventListener('keydown', handleKeyDown);
     };
   }, [accountMenuOpen]);
+
+  // Tick cooldown timer while a reaction or comment cooldown is active
+  useEffect(() => {
+    const activeUntil = Math.max(reactionCooldownUntil, commentCooldownUntil);
+    if (activeUntil <= Date.now()) return;
+    setCooldownNow(Date.now());
+    const intervalId = window.setInterval(() => {
+      const now = Date.now();
+      setCooldownNow(now);
+      if (now >= activeUntil) {
+        window.clearInterval(intervalId);
+      }
+    }, 250);
+    return () => window.clearInterval(intervalId);
+  }, [reactionCooldownUntil, commentCooldownUntil]);
+
+  useEffect(() => {
+    return () => {
+      if (liveFeedbackTimerRef.current) {
+        window.clearTimeout(liveFeedbackTimerRef.current);
+      }
+    };
+  }, []);
 
   const activeCategory = useMemo(() => {
     if (!state) return null;
@@ -239,6 +274,75 @@ export default function VoterView({
       }
     } finally {
       setSubmitting(false);
+    }
+  };
+
+  const showLiveFeedbackToast = (message: string) => {
+    setLiveFeedback(message);
+    setLiveError(null);
+    if (liveFeedbackTimerRef.current) {
+      window.clearTimeout(liveFeedbackTimerRef.current);
+    }
+    liveFeedbackTimerRef.current = window.setTimeout(() => {
+      setLiveFeedback((curr) => (curr === message ? null : curr));
+    }, 2200);
+  };
+
+  const handleSendReaction = async (reactionType: ReactionType) => {
+    if (isPreview || !isRegistered || sendingReaction) return;
+    if (Date.now() < reactionCooldownUntil) return;
+    setSendingReaction(true);
+    setLiveError(null);
+    try {
+      await sendLiveReactionInFirestore({
+        reactionType,
+        voterId,
+        voterName: voterName || 'Invitado',
+      });
+      const until = Date.now() + 1500;
+      setCooldownNow(Date.now());
+      setReactionCooldownUntil(until);
+      showLiveFeedbackToast('¡Reacción enviada a la pantalla!');
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : '';
+      if (msg.includes('Missing or insufficient permissions')) {
+        setLiveError('Las reacciones en vivo están pausadas por el anfitrión.');
+      } else {
+        setLiveError('No se pudo enviar tu reacción. Intenta de nuevo.');
+      }
+    } finally {
+      setSendingReaction(false);
+    }
+  };
+
+  const handleSendComment = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (isPreview || !isRegistered || sendingComment) return;
+    const clean = commentInput.trim();
+    if (!clean) return;
+    if (Date.now() < commentCooldownUntil) return;
+    setSendingComment(true);
+    setLiveError(null);
+    try {
+      await sendLiveCommentInFirestore({
+        voterId,
+        voterName: voterName || 'Invitado',
+        text: clean,
+      });
+      setCommentInput('');
+      const until = Date.now() + 4000;
+      setCooldownNow(Date.now());
+      setCommentCooldownUntil(until);
+      showLiveFeedbackToast('¡Comentario publicado en pantalla!');
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : '';
+      if (msg.includes('Missing or insufficient permissions')) {
+        setLiveError('Los comentarios en vivo están pausados por el anfitrión.');
+      } else {
+        setLiveError('No se pudo publicar tu comentario. Intenta de nuevo.');
+      }
+    } finally {
+      setSendingComment(false);
     }
   };
 
@@ -810,6 +914,114 @@ export default function VoterView({
                 </motion.section>
               )}
             </AnimatePresence>
+
+            {/* Live Reactions & Comments Panel */}
+            {(state.reactionsEnabled || state.commentsEnabled) && (
+              <section
+                aria-label="Reacciones y comentarios en vivo"
+                className="rounded-2xl bg-white border border-stone-200 p-4 sm:p-5 space-y-4"
+              >
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-2">
+                    <Sparkles className="w-4 h-4 text-amber-700 shrink-0" aria-hidden="true" />
+                    <h2 className="text-sm font-semibold text-slate-900">
+                      Reacciones y porras en vivo
+                    </h2>
+                  </div>
+                  {liveFeedback && (
+                    <span className="text-xs font-medium text-emerald-700">
+                      {liveFeedback}
+                    </span>
+                  )}
+                </div>
+
+                {state.reactionsEnabled && (
+                  <div className="space-y-2">
+                    <p className="text-xs text-slate-500">
+                      Toca una reacción para enviarla a la Pantalla Pública:
+                    </p>
+                    <div className="grid grid-cols-5 gap-2">
+                      {LIVE_REACTION_OPTIONS.map((item) => {
+                        const reactionCooling = cooldownNow < reactionCooldownUntil;
+                        return (
+                          <button
+                            key={item.type}
+                            type="button"
+                            disabled={isPreview || sendingReaction || reactionCooling}
+                            onClick={() => handleSendReaction(item.type)}
+                            aria-label={`Enviar ${item.label}`}
+                            title={item.label}
+                            className="min-h-[46px] rounded-xl border border-stone-200 bg-[#FAF9F6] hover:bg-amber-50 hover:border-amber-300 active:scale-95 transition-all flex flex-col items-center justify-center gap-0.5 disabled:opacity-50 disabled:cursor-not-allowed"
+                          >
+                            <span className="text-xl leading-none" aria-hidden="true">
+                              {item.emoji}
+                            </span>
+                            <span className="text-[10px] font-medium text-slate-600 hidden sm:inline">
+                              {item.label}
+                            </span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                )}
+
+                {state.commentsEnabled && (
+                  <form onSubmit={handleSendComment} className="space-y-2">
+                    <div className="flex items-center justify-between gap-2">
+                      <label
+                        htmlFor="voter-live-comment"
+                        className="text-xs font-medium text-slate-700 inline-flex items-center gap-1.5"
+                      >
+                        <MessageSquare className="w-3.5 h-3.5 text-amber-700" aria-hidden="true" />
+                        <span>Envía un mensaje corto a la pantalla</span>
+                      </label>
+                      <span className="text-[11px] font-mono-tabular text-slate-400">
+                        {commentInput.length}/120
+                      </span>
+                    </div>
+
+                    <div className="flex items-center gap-2">
+                      <input
+                        id="voter-live-comment"
+                        type="text"
+                        value={commentInput}
+                        onChange={(e) => setCommentInput(e.target.value)}
+                        placeholder="Ej. ¡Vamos abuela Rosa! 🎉"
+                        maxLength={120}
+                        disabled={isPreview || sendingComment}
+                        className="flex-1 min-w-0 min-h-[44px] px-3.5 py-2 rounded-xl border border-stone-300 bg-[#FAF9F6] text-sm text-slate-900 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-amber-600/30 focus:border-amber-700 disabled:opacity-60"
+                      />
+                      <button
+                        type="submit"
+                        disabled={
+                          isPreview ||
+                          sendingComment ||
+                          commentInput.trim().length === 0 ||
+                          cooldownNow < commentCooldownUntil
+                        }
+                        className="min-h-[44px] px-4 py-2 rounded-xl bg-amber-700 text-white text-xs sm:text-sm font-semibold hover:bg-amber-800 active:scale-[0.98] transition-all disabled:bg-stone-300 disabled:text-stone-600 disabled:cursor-not-allowed inline-flex items-center gap-1.5 shrink-0"
+                      >
+                        <Send className="w-3.5 h-3.5" aria-hidden="true" />
+                        <span>
+                          {cooldownNow < commentCooldownUntil
+                            ? `${Math.ceil((commentCooldownUntil - cooldownNow) / 1000)}s`
+                            : sendingComment
+                            ? 'Enviando...'
+                            : 'Enviar'}
+                        </span>
+                      </button>
+                    </div>
+                  </form>
+                )}
+
+                {liveError && (
+                  <p role="alert" className="text-xs text-rose-700 font-medium">
+                    {liveError}
+                  </p>
+                )}
+              </section>
+            )}
           </div>
         )}
       </main>

@@ -12,12 +12,14 @@ import {
   ImagePlus,
   Lock,
   LogOut,
+  MessageSquare,
   Monitor,
   Play,
   Plus,
   RotateCcw,
   ShieldCheck,
   Smartphone,
+  Sparkles,
   Trash2,
   Trophy,
   Unlock,
@@ -27,19 +29,22 @@ import { auth, googleProvider } from '../lib/firebase';
 import {
   AUTHORIZED_ADMIN_EMAIL,
   checkIsAuthorizedAdmin,
+  clearCommentsInFirestore,
   createCategoryInFirestore,
   deleteCategoryInFirestore,
+  deleteCommentInFirestore,
   ensureInitialCeremonySeeded,
   reorderCategoriesInFirestore,
   resetVotesInFirestore,
   setBulkVotingInFirestore,
   subscribeAdminFirestore,
+  subscribeLiveCommentsFirestore,
   updateCategoryInFirestore,
   updateCeremonyInFirestore,
 } from '../lib/firestoreCeremony';
 import { compressNomineeImage } from '../lib/imageUpload';
 import { buildViewUrl } from '../lib/routes';
-import type { AdminCategoryState, AdminCeremonyState, PublicCeremonyState, StageMode } from '../types';
+import type { AdminCategoryState, AdminCeremonyState, LiveComment, PublicCeremonyState, StageMode } from '../types';
 import NomineeAvatar from './NomineeAvatar';
 import PublicScreenView from './PublicScreenView';
 import ReportsView from './ReportsView';
@@ -84,6 +89,8 @@ function derivePublicState(
     activeCategoryId: admin.activeCategoryId,
     revealedNomineeIndex: admin.revealedNomineeIndex,
     showLiveTalliesOnScreen: false,
+    reactionsEnabled: admin.reactionsEnabled,
+    commentsEnabled: admin.commentsEnabled,
     connectedVotersCount: admin.connectedVotersCount,
     registeredVotersCount: admin.registeredVotersCount,
     totalVotesCast: admin.totalVotesCast,
@@ -180,6 +187,7 @@ export default function AdminConsole() {
   const [authSubmitting, setAuthSubmitting] = useState(false);
 
   const [adminState, setAdminState] = useState<AdminCeremonyState | null>(null);
+  const [liveComments, setLiveComments] = useState<LiveComment[]>([]);
   const [connected, setConnected] = useState(false);
 
   const [activeTab, setActiveTab] = useState<AdminTab>('live');
@@ -296,6 +304,22 @@ export default function AdminConsole() {
     };
   }, [currentUser, isAuthorizedAdmin]);
 
+  // Subscribe to recent live comments for admin moderation
+  useEffect(() => {
+    if (!currentUser || !isAuthorizedAdmin) {
+      setLiveComments([]);
+      return;
+    }
+    const unsub = subscribeLiveCommentsFirestore(
+      25,
+      (items) => setLiveComments(items),
+      () => {
+        // Ignore transient comment stream error
+      }
+    );
+    return () => unsub();
+  }, [currentUser, isAuthorizedAdmin]);
+
   useEffect(() => {
     if (adminState) {
       setTitleDraft(adminState.ceremonyTitle);
@@ -366,6 +390,8 @@ export default function AdminConsole() {
     stageMode?: StageMode;
     activeCategoryId?: string | null;
     revealedNomineeIndex?: number;
+    reactionsEnabled?: boolean;
+    commentsEnabled?: boolean;
     openVotingOnActiveCategory?: boolean;
   }) => {
     if (!adminState) return false;
@@ -1189,6 +1215,154 @@ export default function AdminConsole() {
                       </>
                     )}
                   </button>
+                </div>
+              </section>
+
+              {/* Live Audience Reactions & Comments Moderation */}
+              <section className="bg-white border border-slate-200 rounded-xl p-6 space-y-4">
+                <div>
+                  <h2 className="text-sm font-semibold text-slate-900">
+                    Interacción en vivo (Pantalla Pública)
+                  </h2>
+                  <p className="text-xs text-slate-500 mt-0.5">
+                    Habilita o pausa reacciones y mensajes de los votantes, y modera los comentarios mostrados.
+                  </p>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      const next = !adminState.reactionsEnabled;
+                      const ok = await updateCeremony({ reactionsEnabled: next });
+                      if (ok) {
+                        showToast(
+                          next
+                            ? 'Reacciones en vivo activadas'
+                            : 'Reacciones en vivo pausadas'
+                        );
+                      }
+                    }}
+                    className={`min-h-[42px] px-3.5 py-2 rounded-lg border text-xs font-semibold flex items-center justify-between gap-2 transition-colors ${
+                      adminState.reactionsEnabled
+                        ? 'bg-emerald-50 border-emerald-200 text-emerald-900'
+                        : 'bg-slate-50 border-slate-200 text-slate-600'
+                    }`}
+                  >
+                    <span className="inline-flex items-center gap-1.5">
+                      <Sparkles className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                      <span>Reacciones</span>
+                    </span>
+                    <span className="text-[11px] font-medium">
+                      {adminState.reactionsEnabled ? 'Activas' : 'Pausadas'}
+                    </span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      const next = !adminState.commentsEnabled;
+                      const ok = await updateCeremony({ commentsEnabled: next });
+                      if (ok) {
+                        showToast(
+                          next
+                            ? 'Comentarios en vivo activados'
+                            : 'Comentarios en vivo pausados'
+                        );
+                      }
+                    }}
+                    className={`min-h-[42px] px-3.5 py-2 rounded-lg border text-xs font-semibold flex items-center justify-between gap-2 transition-colors ${
+                      adminState.commentsEnabled
+                        ? 'bg-emerald-50 border-emerald-200 text-emerald-900'
+                        : 'bg-slate-50 border-slate-200 text-slate-600'
+                    }`}
+                  >
+                    <span className="inline-flex items-center gap-1.5">
+                      <MessageSquare className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                      <span>Comentarios</span>
+                    </span>
+                    <span className="text-[11px] font-medium">
+                      {adminState.commentsEnabled ? 'Activos' : 'Pausados'}
+                    </span>
+                  </button>
+                </div>
+
+                <div className="pt-3 border-t border-slate-100 space-y-2.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-xs font-medium text-slate-700">
+                      Comentarios recientes ({liveComments.length})
+                    </span>
+                    {liveComments.length > 0 && (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setConfirmAction({
+                            title: 'Limpiar comentarios en vivo',
+                            message:
+                              'Se eliminarán todos los comentarios enviados por los participantes hasta ahora.',
+                            confirmLabel: 'Sí, limpiar comentarios',
+                            onConfirm: async () => {
+                              const ok = await runAdminMutation(() =>
+                                clearCommentsInFirestore()
+                              );
+                              if (ok) showToast('Comentarios en vivo limpiados');
+                            },
+                          })
+                        }
+                        className="text-xs font-medium text-rose-700 hover:underline"
+                      >
+                        Limpiar todos
+                      </button>
+                    )}
+                  </div>
+
+                  {liveComments.length === 0 ? (
+                    <p className="text-xs text-slate-500 py-2">
+                      Aún no hay comentarios enviados en esta sesión.
+                    </p>
+                  ) : (
+                    <div className="max-h-56 overflow-y-auto divide-y divide-slate-100 rounded-lg border border-slate-200/80">
+                      {liveComments.map((cmt) => {
+                        const d = new Date(cmt.createdAt);
+                        const hh = String(d.getHours()).padStart(2, '0');
+                        const mm = String(d.getMinutes()).padStart(2, '0');
+                        return (
+                          <div
+                            key={cmt.id}
+                            className="px-3 py-2.5 flex items-start justify-between gap-3 bg-slate-50/40"
+                          >
+                            <div className="min-w-0 flex-1">
+                              <div className="flex items-center gap-2 text-[11px] text-slate-500">
+                                <span className="font-semibold text-slate-800 truncate">
+                                  {cmt.voterName}
+                                </span>
+                                <span aria-hidden="true">·</span>
+                                <span className="font-mono-tabular shrink-0">
+                                  {hh}:{mm}
+                                </span>
+                              </div>
+                              <p className="text-xs text-slate-700 mt-0.5 break-words">
+                                {cmt.text}
+                              </p>
+                            </div>
+                            <button
+                              type="button"
+                              onClick={async () => {
+                                const ok = await runAdminMutation(() =>
+                                  deleteCommentInFirestore(cmt.id)
+                                );
+                                if (ok) showToast('Comentario eliminado');
+                              }}
+                              aria-label={`Eliminar comentario de ${cmt.voterName}`}
+                              className="p-1.5 rounded-md text-slate-400 hover:text-rose-700 hover:bg-rose-50 shrink-0 transition-colors"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
+                            </button>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
                 </div>
               </section>
             </div>

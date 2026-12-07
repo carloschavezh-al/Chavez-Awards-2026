@@ -1,12 +1,18 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { Timestamp } from 'firebase/firestore';
 import { QRCodeSVG } from 'qrcode.react';
 import confetti from 'canvas-confetti';
-import { Award, CheckCircle2, Lock, Smartphone, Trophy } from 'lucide-react';
+import { Award, CheckCircle2, Lock, MessageSquare, Smartphone, Trophy } from 'lucide-react';
 import { AnimatePresence, motion } from 'motion/react';
 import STAGE_BACKDROP_SRC from '../assets/images/gala_stage_backdrop_1795747444467.jpg';
 import TROPHY_EMBLEM_SRC from '../assets/images/golden_trophy_emblem_1795747445110.jpg';
+import {
+  subscribeLiveCommentsFirestore,
+  subscribeLiveReactionsFirestore,
+} from '../lib/firestoreCeremony';
+import { getReactionOption } from '../lib/liveReactions';
 import { buildViewUrl } from '../lib/routes';
-import type { PublicCategoryState, PublicCeremonyState } from '../types';
+import type { LiveComment, PublicCategoryState, PublicCeremonyState, ReactionType } from '../types';
 import NomineeAvatar from './NomineeAvatar';
 
 interface PublicScreenViewProps {
@@ -23,6 +29,17 @@ function getCategoryWinners(category: PublicCategoryState) {
   return withCounts.filter((n) => n.votes === maxVotes);
 }
 
+interface FloatingReactionBubble {
+  uid: string;
+  reactionType: ReactionType;
+  voterName: string;
+  rightPct: number;
+  driftX: number;
+}
+
+const COMMENT_VISIBLE_MS = 45000;
+const REACTION_FLOAT_MS = 3400;
+
 export default function PublicScreenView({
   state,
   connected = true,
@@ -30,7 +47,13 @@ export default function PublicScreenView({
 }: PublicScreenViewProps) {
   const [backdropFailed, setBackdropFailed] = useState(false);
   const [trophyFailed, setTrophyFailed] = useState(false);
+  const [liveComments, setLiveComments] = useState<LiveComment[]>([]);
+  const [commentsNow, setCommentsNow] = useState<number>(() => Date.now());
+  const [floatingReactions, setFloatingReactions] = useState<FloatingReactionBubble[]>([]);
   const prevWinnerKeyRef = useRef<string | null>(null);
+  const seenReactionIdsRef = useRef<Set<string>>(new Set());
+  const mountedAtRef = useRef<number>(Date.now());
+  const reactionTimersRef = useRef<number[]>([]);
 
   const voteUrl = useMemo(() => {
     return buildViewUrl('vote');
@@ -152,6 +175,106 @@ export default function PublicScreenView({
       timers.forEach((id) => window.clearTimeout(id));
     };
   }, [state, activeCategory, isPreview]);
+
+  // Subscribe to live comments on full Public Screen when comments are enabled
+  useEffect(() => {
+    if (isPreview || state?.commentsEnabled === false) {
+      setLiveComments([]);
+      return;
+    }
+    const unsub = subscribeLiveCommentsFirestore(
+      12,
+      (items) => {
+        setCommentsNow(Date.now());
+        setLiveComments(items);
+      },
+      () => {
+        // Keep current feed resilient on transient snapshot error
+      }
+    );
+    return () => unsub();
+  }, [isPreview, state?.commentsEnabled]);
+
+  // Expire older live comments from the screen feed smoothly
+  useEffect(() => {
+    if (isPreview || liveComments.length === 0) return;
+    const intervalId = window.setInterval(() => {
+      setCommentsNow(Date.now());
+    }, 1000);
+    return () => window.clearInterval(intervalId);
+  }, [isPreview, liveComments.length]);
+
+  // Subscribe to live reactions on full Public Screen when reactions are enabled
+  useEffect(() => {
+    if (isPreview || state?.reactionsEnabled === false) {
+      setFloatingReactions([]);
+      return;
+    }
+
+    const since = Timestamp.fromMillis(Date.now() - 10000);
+    const unsub = subscribeLiveReactionsFirestore(
+      since,
+      15,
+      (items) => {
+        const now = Date.now();
+        const newlyAdded: FloatingReactionBubble[] = [];
+        for (const item of items) {
+          if (seenReactionIdsRef.current.has(item.id)) continue;
+          seenReactionIdsRef.current.add(item.id);
+          if (seenReactionIdsRef.current.size > 300) {
+            const firstKey = seenReactionIdsRef.current.values().next().value;
+            if (firstKey) seenReactionIdsRef.current.delete(firstKey);
+          }
+          // Only animate reactions sent near/after screen mount
+          if (item.createdAt >= mountedAtRef.current - 5000 || item.createdAt > now - 6000) {
+            newlyAdded.push({
+              uid: `${item.id}-${now}`,
+              reactionType: item.reactionType,
+              voterName: item.voterName,
+              rightPct: 8 + Math.round(Math.random() * 68),
+              driftX: Math.round((Math.random() - 0.5) * 34),
+            });
+          }
+        }
+
+        if (newlyAdded.length > 0) {
+          setFloatingReactions((prev) => [...prev, ...newlyAdded].slice(-18));
+          newlyAdded.forEach((bubble) => {
+            const tid = window.setTimeout(() => {
+              setFloatingReactions((curr) => curr.filter((b) => b.uid !== bubble.uid));
+            }, REACTION_FLOAT_MS);
+            reactionTimersRef.current.push(tid);
+          });
+        }
+      },
+      () => {
+        // Ignore transient listener error
+      }
+    );
+
+    return () => {
+      unsub();
+    };
+  }, [isPreview, state?.reactionsEnabled]);
+
+  useEffect(() => {
+    return () => {
+      reactionTimersRef.current.forEach((id) => window.clearTimeout(id));
+      reactionTimersRef.current = [];
+    };
+  }, []);
+
+  const visibleLiveComments = useMemo(() => {
+    if (isPreview || !state?.commentsEnabled) return [];
+    return liveComments
+      .filter((cmt) => Math.max(0, commentsNow - cmt.createdAt) <= COMMENT_VISIBLE_MS)
+      .slice(0, 3)
+      .reverse();
+  }, [isPreview, state?.commentsEnabled, liveComments, commentsNow]);
+
+  const prefersReducedMotion =
+    typeof window !== 'undefined' &&
+    Boolean(window.matchMedia?.('(prefers-reduced-motion: reduce)').matches);
 
   if (!state) {
     return (
@@ -787,6 +910,81 @@ export default function PublicScreenView({
           </div>
         )}
       </main>
+
+      {/* Live Comments & Floating Reactions Overlays (never obscure center stage) */}
+      {!isPreview && (state.commentsEnabled || state.reactionsEnabled) && (
+        <div
+          aria-live="polite"
+          className="pointer-events-none fixed inset-0 z-20 overflow-hidden"
+        >
+          {/* Bottom-left live comments feed */}
+          {state.commentsEnabled && visibleLiveComments.length > 0 && (
+            <div className="absolute bottom-16 left-5 sm:left-10 max-w-xs sm:max-w-sm w-[calc(100vw-6rem)] space-y-2">
+              <AnimatePresence initial={false}>
+                {visibleLiveComments.map((cmt) => (
+                  <motion.div
+                    key={cmt.id}
+                    initial={prefersReducedMotion ? { opacity: 0 } : { opacity: 0, y: 16, scale: 0.96 }}
+                    animate={{ opacity: 1, y: 0, scale: 1 }}
+                    exit={prefersReducedMotion ? { opacity: 0 } : { opacity: 0, y: -10, scale: 0.96 }}
+                    transition={{ duration: 0.28, ease: [0.22, 1, 0.36, 1] }}
+                    className="rounded-xl bg-[#141821]/88 border border-[#D4AF37]/30 backdrop-blur-md px-3.5 py-2.5 shadow-lg"
+                  >
+                    <div className="flex items-center gap-1.5 text-[11px] font-semibold text-[#F3E5AB]">
+                      <MessageSquare className="w-3 h-3 text-[#D4AF37] shrink-0" aria-hidden="true" />
+                      <span className="truncate">{cmt.voterName}</span>
+                    </div>
+                    <p className="text-xs sm:text-sm text-stone-100 leading-snug mt-0.5 break-words">
+                      {cmt.text}
+                    </p>
+                  </motion.div>
+                ))}
+              </AnimatePresence>
+            </div>
+          )}
+
+          {/* Bottom-right floating reactions stream */}
+          {state.reactionsEnabled && floatingReactions.length > 0 && (
+            <div className="absolute bottom-16 right-4 sm:right-10 w-44 sm:w-56 h-[340px]">
+              <AnimatePresence>
+                {floatingReactions.map((bubble) => {
+                  const opt = getReactionOption(bubble.reactionType);
+                  return (
+                    <motion.div
+                      key={bubble.uid}
+                      initial={
+                        prefersReducedMotion
+                          ? { opacity: 0 }
+                          : { opacity: 0, y: 20, x: 0, scale: 0.7 }
+                      }
+                      animate={
+                        prefersReducedMotion
+                          ? { opacity: [0, 1, 1, 0] }
+                          : {
+                              opacity: [0, 1, 1, 0],
+                              y: [10, -130, -250, -320],
+                              x: [0, bubble.driftX, -bubble.driftX * 0.5, bubble.driftX * 0.4],
+                              scale: [0.75, 1.08, 1, 0.92],
+                            }
+                      }
+                      transition={{ duration: REACTION_FLOAT_MS / 1000, ease: 'easeOut' }}
+                      style={{ right: `${bubble.rightPct}%` }}
+                      className="absolute bottom-2 inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-[#141821]/85 border border-[#D4AF37]/35 backdrop-blur-md shadow-md whitespace-nowrap"
+                    >
+                      <span className="text-lg sm:text-xl leading-none" aria-hidden="true">
+                        {opt.emoji}
+                      </span>
+                      <span className="text-[11px] font-medium text-stone-200 max-w-[90px] truncate">
+                        {bubble.voterName}
+                      </span>
+                    </motion.div>
+                  );
+                })}
+              </AnimatePresence>
+            </div>
+          )}
+        </div>
+      )}
 
       {/* Clean Footer */}
       <footer className="relative z-10 px-6 sm:px-10 py-4 border-t border-white/10 flex flex-wrap items-center justify-between gap-3 text-xs text-stone-400">

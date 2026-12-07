@@ -6,6 +6,7 @@
 3. **One Vote Per Category Per Voter**: Vote document IDs are strictly enforced as `categoryId + '__' + voterId` on `create`, and `update` is denied, making duplicate votes per category impossible.
 4. **No Public Vote Scraping**: Non-admin clients cannot `list` `/votes` or `/voters`; public screen and voter clients can only read published `/results/{categoryId}` once `isRevealed == true`.
 5. **Temporal & Schema Integrity**: All `createdAt`/`updatedAt` timestamps must match `request.time`, all strings/lists have strict `.size()` bounds, and `keys().hasOnly(...)` prevents shadow fields.
+6. **Live Comments & Reactions Gate**: Only registered `/voters/{voterId}` can create `/comments` (1–120 chars) and `/reactions` (strict enum allowlist) when enabled on `/ceremony/main`; updates are forbidden and only `isAdmin()` can delete/moderate entries.
 
 ## Dirty Dozen Adversarial Payloads
 1. Unauthenticated write to `/ceremony/main` attempting to switch `stageMode` to `winner` -> `PERMISSION_DENIED`.

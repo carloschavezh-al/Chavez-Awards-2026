@@ -41,12 +41,14 @@ service cloud.firestore {
 
     function isValidCeremony(data) {
       return data.keys().hasAll(['ceremonyTitle', 'ceremonySubtitle', 'stageMode', 'updatedAt']) &&
-        data.keys().hasOnly(['ceremonyTitle', 'ceremonySubtitle', 'stageMode', 'activeCategoryId', 'revealedNomineeIndex', 'updatedAt']) &&
+        data.keys().hasOnly(['ceremonyTitle', 'ceremonySubtitle', 'stageMode', 'activeCategoryId', 'revealedNomineeIndex', 'reactionsEnabled', 'commentsEnabled', 'updatedAt']) &&
         data.ceremonyTitle is string && data.ceremonyTitle.size() >= 1 && data.ceremonyTitle.size() <= 80 &&
         data.ceremonySubtitle is string && data.ceremonySubtitle.size() <= 140 &&
         isValidStageMode(data.stageMode) &&
         (!('activeCategoryId' in data) || data.activeCategoryId == null || isValidId(data.activeCategoryId)) &&
         (!('revealedNomineeIndex' in data) || (data.revealedNomineeIndex is int && data.revealedNomineeIndex >= -1 && data.revealedNomineeIndex <= 20)) &&
+        (!('reactionsEnabled' in data) || data.reactionsEnabled is bool) &&
+        (!('commentsEnabled' in data) || data.commentsEnabled is bool) &&
         data.updatedAt == request.time;
     }
 
@@ -104,13 +106,43 @@ service cloud.firestore {
         data.createdAt == request.time;
     }
 
+    function isValidComment(data) {
+      return data.keys().hasAll(['voterId', 'voterName', 'text', 'createdAt']) &&
+        data.keys().hasOnly(['voterId', 'voterName', 'text', 'createdAt']) &&
+        isValidId(data.voterId) &&
+        data.voterId.size() >= 4 &&
+        data.voterName is string && data.voterName.size() >= 2 && data.voterName.size() <= 50 &&
+        data.text is string && data.text.size() >= 1 && data.text.size() <= 120 &&
+        data.createdAt == request.time;
+    }
+
+    function isValidReaction(data) {
+      return data.keys().hasAll(['reactionType', 'voterId', 'voterName', 'createdAt']) &&
+        data.keys().hasOnly(['reactionType', 'voterId', 'voterName', 'createdAt']) &&
+        data.reactionType in ['clap', 'heart', 'fire', 'trophy', 'party'] &&
+        isValidId(data.voterId) &&
+        data.voterId.size() >= 4 &&
+        data.voterName is string && data.voterName.size() >= 2 && data.voterName.size() <= 50 &&
+        data.createdAt == request.time;
+    }
+
+    function isCeremonyCommentsEnabled() {
+      let ceremonyData = get(/databases/$(database)/documents/ceremony/main).data;
+      return !('commentsEnabled' in ceremonyData) || ceremonyData.commentsEnabled == true;
+    }
+
+    function isCeremonyReactionsEnabled() {
+      let ceremonyData = get(/databases/$(database)/documents/ceremony/main).data;
+      return !('reactionsEnabled' in ceremonyData) || ceremonyData.reactionsEnabled == true;
+    }
+
     // Singleton ceremony control document ('main')
     match /ceremony/{docId} {
       allow get: if isValidId(docId) && docId == 'main';
       allow list: if false;
       allow create: if isAdmin() && docId == 'main' && isValidCeremony(incoming());
       allow update: if isAdmin() && docId == 'main' && isValidCeremony(incoming()) &&
-        incoming().diff(existing()).affectedKeys().hasOnly(['ceremonyTitle', 'ceremonySubtitle', 'stageMode', 'activeCategoryId', 'revealedNomineeIndex', 'updatedAt']);
+        incoming().diff(existing()).affectedKeys().hasOnly(['ceremonyTitle', 'ceremonySubtitle', 'stageMode', 'activeCategoryId', 'revealedNomineeIndex', 'reactionsEnabled', 'commentsEnabled', 'updatedAt']);
       allow delete: if false;
     }
 
@@ -157,6 +189,30 @@ service cloud.firestore {
         get(/databases/$(database)/documents/categories/$(incoming().categoryId)).data.isVotingOpen == true;
       allow update: if false;
       allow delete: if isAdmin() && isValidId(voteId);
+    }
+
+    // Live comments: registered voters can create when enabled; public screen lists recent comments; admin can moderate/delete
+    match /comments/{commentId} {
+      allow get: if isValidId(commentId);
+      allow list: if isBootstrappedAdmin() || resource.data.createdAt >= timestamp.date(2025, 1, 1);
+      allow create: if isValidId(commentId) &&
+        isValidComment(incoming()) &&
+        exists(/databases/$(database)/documents/voters/$(incoming().voterId)) &&
+        isCeremonyCommentsEnabled();
+      allow update: if false;
+      allow delete: if isAdmin() && isValidId(commentId);
+    }
+
+    // Live reactions: registered voters can create when enabled; public screen lists recent reactions; admin can clean up
+    match /reactions/{reactionId} {
+      allow get: if isValidId(reactionId);
+      allow list: if isBootstrappedAdmin() || resource.data.createdAt >= timestamp.date(2025, 1, 1);
+      allow create: if isValidId(reactionId) &&
+        isValidReaction(incoming()) &&
+        exists(/databases/$(database)/documents/voters/$(incoming().voterId)) &&
+        isCeremonyReactionsEnabled();
+      allow update: if false;
+      allow delete: if isAdmin() && isValidId(reactionId);
     }
 
     // Admin UID registry

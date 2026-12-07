@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import confetti from 'canvas-confetti';
-import { Award, Check, CheckCircle2, Lock, Trophy, UserCheck } from 'lucide-react';
+import { Award, Check, CheckCircle2, ChevronDown, Lock, LogOut, Trophy, UserCheck } from 'lucide-react';
 import { AnimatePresence, motion } from 'motion/react';
 import {
   castVoteInFirestore,
@@ -63,10 +63,18 @@ export default function VoterView({
   const [submitting, setSubmitting] = useState<boolean>(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [justVotedMessage, setJustVotedMessage] = useState<string | null>(null);
+  const [accountMenuOpen, setAccountMenuOpen] = useState<boolean>(false);
   const prevWinnerKeyRef = useRef<string | null>(null);
+  const skipNextProfileLookupRef = useRef<boolean>(false);
+  const accountMenuRef = useRef<HTMLDivElement | null>(null);
 
   // Restore existing voter registration from Firestore
   useEffect(() => {
+    if (skipNextProfileLookupRef.current) {
+      skipNextProfileLookupRef.current = false;
+      setCheckingSession(false);
+      return;
+    }
     let cancelled = false;
     const loadProfile = async () => {
       try {
@@ -91,6 +99,29 @@ export default function VoterView({
       cancelled = true;
     };
   }, [voterId]);
+
+  // Close voter account dropdown when clicking outside or pressing Escape
+  useEffect(() => {
+    if (!accountMenuOpen) return;
+    const handlePointerDown = (event: MouseEvent | TouchEvent) => {
+      if (accountMenuRef.current && !accountMenuRef.current.contains(event.target as Node)) {
+        setAccountMenuOpen(false);
+      }
+    };
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        setAccountMenuOpen(false);
+      }
+    };
+    document.addEventListener('mousedown', handlePointerDown);
+    document.addEventListener('touchstart', handlePointerDown);
+    document.addEventListener('keydown', handleKeyDown);
+    return () => {
+      document.removeEventListener('mousedown', handlePointerDown);
+      document.removeEventListener('touchstart', handlePointerDown);
+      document.removeEventListener('keydown', handleKeyDown);
+    };
+  }, [accountMenuOpen]);
 
   const activeCategory = useMemo(() => {
     if (!state) return null;
@@ -152,6 +183,26 @@ export default function VoterView({
     } finally {
       setSubmitting(false);
     }
+  };
+
+  const handleVoterLogout = () => {
+    const freshVoterId = generateSafeId('voter');
+    skipNextProfileLookupRef.current = true;
+    try {
+      window.localStorage.setItem(VOTER_ID_STORAGE_KEY, freshVoterId);
+      window.localStorage.removeItem(VOTER_NAME_STORAGE_KEY);
+    } catch {
+      // Ignore storage error
+    }
+    setAccountMenuOpen(false);
+    setIsRegistered(false);
+    setVoterId(freshVoterId);
+    setVoterName('');
+    setNameInput('');
+    setMyVotes({});
+    setPendingNomineeId(null);
+    setErrorMsg(null);
+    setJustVotedMessage(null);
   };
 
   const handleConfirmVote = async () => {
@@ -259,16 +310,54 @@ export default function VoterView({
       } bg-[#FAF9F6] text-slate-900 flex flex-col`}
     >
       {/* Compact Sticky Top Bar (<= 56px) */}
-      <header className="sticky top-0 z-30 h-14 bg-[#FAF9F6]/95 backdrop-blur-md border-b border-stone-200 px-4 sm:px-6 flex items-center justify-between gap-4">
+      <header className="sticky top-0 z-30 h-14 bg-[#FAF9F6]/95 backdrop-blur-md border-b border-stone-200 px-4 sm:px-6 flex items-center justify-between gap-3">
         <span className="font-display text-base sm:text-lg font-semibold text-slate-900 truncate">
           {state.ceremonyTitle}
         </span>
-        <div className="flex items-center gap-3 text-xs text-slate-600 shrink-0">
+        <div className="flex items-center gap-2 sm:gap-3 text-xs text-slate-600 shrink-0">
           {isRegistered && (
-            <span className="hidden sm:inline-flex items-center gap-1.5 font-medium text-slate-700">
-              <UserCheck className="w-3.5 h-3.5 text-amber-700" aria-hidden="true" />
-              {voterName}
-            </span>
+            <div ref={accountMenuRef} className="relative">
+              <button
+                type="button"
+                disabled={isPreview}
+                onClick={() => setAccountMenuOpen((open) => !open)}
+                aria-expanded={accountMenuOpen}
+                aria-haspopup="menu"
+                className="min-h-[40px] px-2.5 py-1.5 rounded-lg inline-flex items-center gap-1.5 font-medium text-slate-700 hover:bg-stone-200/70 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-600/40"
+              >
+                <UserCheck className="w-3.5 h-3.5 text-amber-700 shrink-0" aria-hidden="true" />
+                <span className="max-w-[115px] sm:max-w-[180px] truncate">{voterName}</span>
+                {!isPreview && (
+                  <ChevronDown
+                    className={`w-3.5 h-3.5 text-slate-500 shrink-0 transition-transform ${
+                      accountMenuOpen ? 'rotate-180' : ''
+                    }`}
+                    aria-hidden="true"
+                  />
+                )}
+              </button>
+
+              {accountMenuOpen && !isPreview && (
+                <div
+                  role="menu"
+                  className="absolute right-0 mt-1.5 w-52 rounded-xl bg-white border border-stone-200 shadow-lg py-1.5 z-50"
+                >
+                  <div className="px-3.5 py-2 border-b border-stone-100">
+                    <p className="text-[11px] text-slate-500">Conectado como</p>
+                    <p className="text-xs font-semibold text-slate-900 truncate">{voterName}</p>
+                  </div>
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={handleVoterLogout}
+                    className="w-full min-h-[40px] px-3.5 py-2 text-left text-xs font-semibold text-rose-700 hover:bg-rose-50 inline-flex items-center gap-2 transition-colors"
+                  >
+                    <LogOut className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                    <span>Cerrar sesión</span>
+                  </button>
+                </div>
+              )}
+            </div>
           )}
           <span className="inline-flex items-center gap-1.5 whitespace-nowrap">
             <span
